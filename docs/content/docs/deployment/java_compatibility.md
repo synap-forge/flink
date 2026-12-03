@@ -81,6 +81,14 @@ The Security Manager was permanently disabled in Java 24.
 The `cluster.intercept-user-system-exit` and `cluster.processes.halt-on-fatal-error` options must remain at their default values on Java 25.
 Security Manager tests continue to run on earlier supported JDKs.
 
+Builds running on Java 25 use Hadoop 3.4.3, which replaces the unsupported
+`Subject.getSubject()` calls in earlier Hadoop versions. External Hadoop libraries
+used with Java 25 must also be version 3.4.3 or later.
+
+Java 25 test JVMs disable C2 allocation-merge reduction as a workaround for
+[JDK-8379129](https://bugs.openjdk.org/browse/JDK-8379129). The distribution does not
+set this test-only JVM option.
+
 ## JDK modularization
 
 Starting with Java 16 Java applications have to fully cooperate with the JDK modularization, also known as [Project Jigsaw](https://openjdk.org/projects/jigsaw/).

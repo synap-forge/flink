@@ -65,8 +65,22 @@ class BashJavaUtilsITCase extends JavaBashTestBase {
     @TempDir private Path tmpDir;
 
     @ParameterizedTest
-    @CsvSource({"17, false", "18, true", "21, true", "23, true", "24, false", "25, false"})
-    void testSecurityManagerJavaOption(int javaVersion, boolean expected) throws Exception {
+    @CsvSource({
+        "11, false, false, false",
+        "17, false, false, false",
+        "18, true, false, false",
+        "21, true, false, false",
+        "22, true, false, false",
+        "23, true, true, false",
+        "24, false, true, true",
+        "25, false, true, true"
+    })
+    void testJavaOptions(
+            int javaVersion,
+            boolean securityManager,
+            boolean unsafeMemoryAccess,
+            boolean nativeAccess)
+            throws Exception {
         final Path javaBin = Files.createDirectories(tmpDir.resolve("java/bin"));
         final Path javaExecutable = javaBin.resolve("java");
         Files.writeString(
@@ -97,8 +111,13 @@ class BashJavaUtilsITCase extends JavaBashTestBase {
             new File(System.getProperty("java.home"), "bin/java").getAbsolutePath(),
             String.valueOf(javaVersion)
         };
-        assertThat(executeScript(command).contains("-Djava.security.manager=allow"))
-                .isEqualTo(expected);
+        final String javaOptions = executeScript(command);
+        assertThat(javaOptions.contains("-Djava.security.manager=allow"))
+                .isEqualTo(securityManager);
+        assertThat(javaOptions.contains("--sun-misc-unsafe-memory-access=allow"))
+                .isEqualTo(unsafeMemoryAccess);
+        assertThat(javaOptions.contains("--enable-native-access=ALL-UNNAMED"))
+                .isEqualTo(nativeAccess);
     }
 
     @Test

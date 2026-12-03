@@ -37,13 +37,22 @@ import org.apache.flink.util.concurrent.Executors;
 import org.apache.flink.util.function.CheckedSupplier;
 
 import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.shaded.netty4.io.netty.bootstrap.Bootstrap;
+import org.apache.flink.shaded.netty4.io.netty.buffer.ByteBuf;
+import org.apache.flink.shaded.netty4.io.netty.buffer.ByteBufAllocator;
 import org.apache.flink.shaded.netty4.io.netty.channel.Channel;
+import org.apache.flink.shaded.netty4.io.netty.channel.ChannelOption;
 import org.apache.flink.shaded.netty4.io.netty.channel.DefaultSelectStrategyFactory;
 import org.apache.flink.shaded.netty4.io.netty.channel.MultiThreadIoEventLoopGroup;
 import org.apache.flink.shaded.netty4.io.netty.channel.SelectStrategy;
 import org.apache.flink.shaded.netty4.io.netty.channel.SelectStrategyFactory;
+import org.apache.flink.shaded.netty4.io.netty.channel.embedded.EmbeddedChannel;
 import org.apache.flink.shaded.netty4.io.netty.channel.nio.NioIoHandler;
+import org.apache.flink.shaded.netty4.io.netty.handler.codec.http.DefaultFullHttpRequest;
+import org.apache.flink.shaded.netty4.io.netty.handler.codec.http.HttpMethod;
+import org.apache.flink.shaded.netty4.io.netty.handler.codec.http.HttpRequestEncoder;
 import org.apache.flink.shaded.netty4.io.netty.handler.codec.http.HttpResponseStatus;
+import org.apache.flink.shaded.netty4.io.netty.handler.codec.http.HttpVersion;
 
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
@@ -55,7 +64,9 @@ import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -85,6 +96,66 @@ class RestClientTest {
     private static final String unroutableIp = "192.0.2.1";
 
     private static final long TIMEOUT = 10L;
+
+    @Test
+    void testConcurrentRequestPaths() throws Exception {
+        try (final RestClient client =
+                new RestClient(new Configuration(), EXECUTOR_EXTENSION.getExecutor())) {
+            final Field bootstrapField = RestClient.class.getDeclaredField("bootstrap");
+            bootstrapField.setAccessible(true);
+            final Bootstrap bootstrap = (Bootstrap) bootstrapField.get(client);
+            final ByteBufAllocator allocator =
+                    (ByteBufAllocator)
+                            bootstrap
+                                    .config()
+                                    .options()
+                                    .getOrDefault(
+                                            ChannelOption.ALLOCATOR, ByteBufAllocator.DEFAULT);
+            final List<CompletableFuture<Void>> encoders = new ArrayList<>();
+            for (int thread = 0; thread < 8; thread++) {
+                final int requestId = thread;
+                encoders.add(
+                        CompletableFuture.runAsync(
+                                () -> {
+                                    final EmbeddedChannel channel =
+                                            new EmbeddedChannel(new HttpRequestEncoder());
+                                    channel.config().setAllocator(allocator);
+                                    try {
+                                        for (int i = 0; i < 2000; i++) {
+                                            final String path =
+                                                    i % 2 == 0
+                                                            ? "/sessions/01234567-8901-2345-6789-012345678901/operations/"
+                                                                    + requestId
+                                                                    + "/result/"
+                                                                    + i
+                                                            : "/jobs/01234567890123456789012345678901"
+                                                                    + requestId
+                                                                    + "/status";
+                                            final DefaultFullHttpRequest request =
+                                                    new DefaultFullHttpRequest(
+                                                            HttpVersion.HTTP_1_1,
+                                                            HttpMethod.GET,
+                                                            path);
+                                            request.headers().set("Content-Length", 0);
+                                            channel.writeOutbound(request);
+                                            final ByteBuf encoded = channel.readOutbound();
+                                            try {
+                                                assertThat(encoded.toString(StandardCharsets.UTF_8))
+                                                        .startsWith(
+                                                                "GET " + path + " HTTP/1.1\r\n");
+                                            } finally {
+                                                encoded.release();
+                                            }
+                                        }
+                                    } finally {
+                                        channel.finishAndReleaseAll();
+                                    }
+                                }));
+            }
+            CompletableFuture.allOf(encoders.toArray(new CompletableFuture<?>[0]))
+                    .get(TIMEOUT, TimeUnit.SECONDS);
+        }
+    }
 
     @Test
     void testErrorResponseBodyHasSpecificStrictureForErrorHandling() {

@@ -21,11 +21,21 @@ package org.apache.flink.client.deployment;
 import org.apache.flink.client.deployment.executors.RemoteExecutor;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.DeploymentOptions;
+import org.apache.flink.util.TemporaryClassLoaderContext;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import javax.annotation.Nullable;
+
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.Enumeration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -40,6 +50,66 @@ public class ClusterClientServiceLoaderTest {
     private static final int VALID_ID = 42;
 
     private ClusterClientServiceLoader serviceLoaderUnderTest;
+
+    @TempDir private Path tmpDir;
+
+    @Test
+    void testDiscoveryWithoutOptionalDependencies() throws Exception {
+        final String serviceName = "META-INF/services/" + ClusterClientFactory.class.getName();
+        final Path serviceFile = tmpDir.resolve(serviceName);
+        Files.createDirectories(serviceFile.getParent());
+        Files.writeString(
+                serviceFile,
+                MissingDependencyClusterClientFactory.class.getName()
+                        + "\n"
+                        + StandaloneClientFactory.class.getName());
+        try (URLClassLoader classLoader =
+                        new URLClassLoader(
+                                new URL[] {
+                                    ClusterClientServiceLoaderTest.class
+                                            .getProtectionDomain()
+                                            .getCodeSource()
+                                            .getLocation()
+                                },
+                                getClass().getClassLoader()) {
+                            @Override
+                            protected Class<?> loadClass(String name, boolean resolve)
+                                    throws ClassNotFoundException {
+                                if (name.equals(OptionalDependency.class.getName())) {
+                                    throw new ClassNotFoundException(name);
+                                }
+                                if (name.equals(
+                                        MissingDependencyClusterClientFactory.class.getName())) {
+                                    final Class<?> loaded = findLoadedClass(name);
+                                    return loaded == null ? findClass(name) : loaded;
+                                }
+                                return super.loadClass(name, resolve);
+                            }
+
+                            @Override
+                            public Enumeration<URL> getResources(String name) throws IOException {
+                                if (name.equals(serviceName)) {
+                                    return Collections.enumeration(
+                                            Collections.singleton(serviceFile.toUri().toURL()));
+                                }
+                                return super.getResources(name);
+                            }
+                        };
+                TemporaryClassLoaderContext ignored = TemporaryClassLoaderContext.of(classLoader)) {
+            assertThat(serviceLoaderUnderTest.getApplicationModeTargetNames()).isEmpty();
+            testStandaloneClusterClientFactoryDiscovery();
+        }
+    }
+
+    /** Optional provider whose constructor signature requires an unavailable dependency. */
+    public static class MissingDependencyClusterClientFactory extends StandaloneClientFactory {
+        public MissingDependencyClusterClientFactory() {}
+
+        public MissingDependencyClusterClientFactory(OptionalDependency dependency) {}
+    }
+
+    /** Dependency hidden from the provider's classloader. */
+    public static class OptionalDependency {}
 
     @BeforeEach
     public void init() {

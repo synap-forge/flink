@@ -42,11 +42,13 @@ import org.apache.flink.util.concurrent.FutureUtils;
 
 import org.apache.flink.shaded.netty4.io.netty.bootstrap.ServerBootstrap;
 import org.apache.flink.shaded.netty4.io.netty.bootstrap.ServerBootstrapConfig;
+import org.apache.flink.shaded.netty4.io.netty.buffer.PooledByteBufAllocator;
 import org.apache.flink.shaded.netty4.io.netty.channel.Channel;
 import org.apache.flink.shaded.netty4.io.netty.channel.ChannelFuture;
 import org.apache.flink.shaded.netty4.io.netty.channel.ChannelHandler;
 import org.apache.flink.shaded.netty4.io.netty.channel.ChannelInboundHandler;
 import org.apache.flink.shaded.netty4.io.netty.channel.ChannelInitializer;
+import org.apache.flink.shaded.netty4.io.netty.channel.ChannelOption;
 import org.apache.flink.shaded.netty4.io.netty.channel.EventLoopGroup;
 import org.apache.flink.shaded.netty4.io.netty.channel.IoHandlerFactory;
 import org.apache.flink.shaded.netty4.io.netty.channel.MultiThreadIoEventLoopGroup;
@@ -257,9 +259,11 @@ public abstract class RestServerEndpoint implements RestService {
                             nioIoHandlerFactory);
 
             bootstrap = new ServerBootstrap();
+            // Match the REST client's allocator to avoid the Java 25 adaptive-buffer bug.
             bootstrap
                     .group(bossGroup, workerGroup)
                     .channel(NioServerSocketChannel.class)
+                    .childOption(ChannelOption.ALLOCATOR, PooledByteBufAllocator.DEFAULT)
                     .childHandler(initializer);
 
             Iterator<Integer> portsIterator;

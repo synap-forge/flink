@@ -21,8 +21,6 @@ package org.apache.flink.runtime.io.network.partition;
 import org.apache.flink.runtime.io.network.buffer.Buffer;
 import org.apache.flink.util.IOUtils;
 
-import org.apache.flink.shaded.netty4.io.netty.util.internal.PlatformDependent;
-
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -35,6 +33,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import static org.apache.flink.core.memory.MemoryUtils.UNSAFE;
 import static org.apache.flink.util.Preconditions.checkArgument;
 import static org.apache.flink.util.Preconditions.checkNotNull;
 import static org.apache.flink.util.Preconditions.checkState;
@@ -153,7 +152,7 @@ final class FileChannelMemoryMappedBoundedData implements BoundedData {
         IOUtils.closeQuietly(fileChannel);
 
         for (ByteBuffer bb : memoryMappedRegions) {
-            PlatformDependent.freeDirectBuffer(bb);
+            UNSAFE.invokeCleaner(bb);
         }
         memoryMappedRegions.clear();
 

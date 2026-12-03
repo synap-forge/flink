@@ -126,7 +126,8 @@ under the License.
 		<flink.forkCountITCase>2</flink.forkCountITCase>
 		<flink.forkCountUnitTest>4</flink.forkCountUnitTest>
 		<flink.reuseForks>true</flink.reuseForks>
-		<flink.surefire.baseArgLine>-XX:+UseG1GC -Xms256m -XX:+IgnoreUnrecognizedVMOptions ${surefire.module.config}</flink.surefire.baseArgLine>
+		<flink.surefire.extraArgLine/>
+		<flink.surefire.baseArgLine>-XX:+UseG1GC -Xms256m -XX:+IgnoreUnrecognizedVMOptions ${surefire.module.config} ${flink.surefire.extraArgLine}</flink.surefire.baseArgLine>
 		<flink.shaded.version>21.0</flink.shaded.version>
 		<flink.shaded.jackson.version>2.20.1</flink.shaded.jackson.version>
 		<flink.shaded.jsonpath.version>2.10.0</flink.shaded.jsonpath.version>
@@ -1228,6 +1229,9 @@ under the License.
 			</activation>
 
 			<properties>
+				<flink.hadoop.version>3.4.3</flink.hadoop.version>
+				<!-- Avoid the C2 allocation-merge crash in the CI JDK (JDK-8379129). -->
+				<flink.surefire.extraArgLine>-XX:+UnlockDiagnosticVMOptions -XX:-ReduceAllocationMerges</flink.surefire.extraArgLine>
 				<surefire.excludedGroups.jdk>org.apache.flink.testutils.junit.FailsOnJava25,</surefire.excludedGroups.jdk>
 			</properties>
 

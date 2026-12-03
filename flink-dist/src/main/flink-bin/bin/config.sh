@@ -291,6 +291,12 @@ if [ -z "${FLINK_ENV_JAVA_OPTS}" ]; then
       # Java 18-23 require opt-in; Java 24+ no longer support the Security Manager.
       FLINK_ENV_JAVA_OPTS="$FLINK_ENV_JAVA_OPTS -Djava.security.manager=allow"
     fi
+    if [[ $JAVA_SPEC_VERSION -ge 23 ]]; then
+      FLINK_ENV_JAVA_OPTS="$FLINK_ENV_JAVA_OPTS --sun-misc-unsafe-memory-access=allow"
+    fi
+    if [[ $JAVA_SPEC_VERSION -ge 24 ]]; then
+      FLINK_ENV_JAVA_OPTS="$FLINK_ENV_JAVA_OPTS --enable-native-access=ALL-UNNAMED"
+    fi
 fi
 
 if [ -z "${FLINK_ENV_JAVA_OPTS_JM}" ]; then

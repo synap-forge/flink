@@ -254,7 +254,7 @@ final class BoundedBlockingSubpartition extends ResultSubpartition {
         assert Thread.holdsLock(lock);
 
         // To avoid lingering memory mapped files (large resource footprint), we don't
-        // wait for GC to unmap the files, but use a Netty utility to directly unmap the file.
+        // wait for GC to unmap the files, but explicitly unmap the file.
         // To avoid segmentation faults, we need to wait until all readers have been released.
 
         if (readers.isEmpty()) {
