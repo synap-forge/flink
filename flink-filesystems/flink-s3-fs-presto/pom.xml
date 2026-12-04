@@ -33,6 +33,9 @@ under the License.
 
 	<properties>
 		<presto.version>0.272</presto.version>
+		<!-- UGI in Hadoop 3.3 calls Subject.getSubject, which Java 25 no longer supports.
+		     Presto's S3 client and its credential providers still use AWS SDK v1. -->
+		<presto.hadoop.version>3.4.3</presto.hadoop.version>
 		<surefire.module.config> <!--
 			S5CmdOnPrestoS3FileSystemITCase uses ArraysAsListSerializer indirectly
 			-->--add-opens=java.base/java.util=ALL-UNNAMED
@@ -366,9 +369,13 @@ under the License.
 			<dependency>
 				<groupId>org.apache.hadoop</groupId>
 				<artifactId>hadoop-common</artifactId>
-				<version>${fs.hadoopshaded.version}</version>
+				<version>${presto.hadoop.version}</version>
 				<optional>${flink.markBundledAsOptional}</optional>
 				<exclusions>
+					<exclusion>
+						<groupId>com.github.pjfanning</groupId>
+						<artifactId>jersey-json</artifactId>
+					</exclusion>
 					<exclusion>
 						<groupId>jdk.tools</groupId>
 						<artifactId>jdk.tools</artifactId>
@@ -394,7 +401,7 @@ under the License.
 			<dependency>
 				<groupId>org.apache.hadoop</groupId>
 				<artifactId>hadoop-hdfs</artifactId>
-				<version>${fs.hadoopshaded.version}</version>
+				<version>${presto.hadoop.version}</version>
 				<optional>${flink.markBundledAsOptional}</optional>
 				<exclusions>
 					<exclusion>

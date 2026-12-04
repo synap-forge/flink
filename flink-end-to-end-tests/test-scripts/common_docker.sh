@@ -50,12 +50,10 @@ function build_image() {
     retry_times_with_exponential_backoff 5 git clone https://github.com/apache/flink-docker.git --branch dev-2.3 --single-branch
 
     local java_version=17
-    if [[ ${PROFILE} == *"jdk17"* ]]; then
-        java_version=17
-    fi
-    if [[ ${PROFILE} == *"jdk21"* ]]; then
-        java_version=21
-    fi
+    case "${PROFILE}" in
+        *jdk25*) java_version=25 ;;
+        *jdk21*) java_version=21 ;;
+    esac
 
     cd flink-docker
     ./add-custom.sh -u ${file_server_address}:9999/flink.tgz -n ${image_name} -j ${java_version}

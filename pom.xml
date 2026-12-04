@@ -1230,6 +1230,8 @@ under the License.
 
 			<properties>
 				<flink.hadoop.version>3.4.3</flink.hadoop.version>
+				<!-- Keep MiniKDC's Kerby server compatible with Hadoop's Kerby core. -->
+				<minikdc.version>${flink.hadoop.version}</minikdc.version>
 				<!-- Avoid the C2 allocation-merge crash in the CI JDK (JDK-8379129). -->
 				<flink.surefire.extraArgLine>-XX:+UnlockDiagnosticVMOptions -XX:-ReduceAllocationMerges</flink.surefire.extraArgLine>
 				<surefire.excludedGroups.jdk>org.apache.flink.testutils.junit.FailsOnJava25,</surefire.excludedGroups.jdk>
