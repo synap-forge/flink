@@ -82,11 +82,7 @@ public abstract class HAJobRunOnSeaweedFsS3StoreITCase extends AbstractHAJobRunI
 
     private static List<S3ObjectSummary> getObjectsFromJobResultStore() {
         return getSeaweedFsContainer()
-                .getClient()
-                .listObjects(
-                        getSeaweedFsContainer().getDefaultBucketName(),
-                        createSubPath(CLUSTER_ID, JOB_RESULT_STORE_FOLDER))
-                .getObjectSummaries();
+                .listFilesInDirectory(CLUSTER_ID + "/" + JOB_RESULT_STORE_FOLDER);
     }
 
     private static String createSubPath(String... subfolders) {

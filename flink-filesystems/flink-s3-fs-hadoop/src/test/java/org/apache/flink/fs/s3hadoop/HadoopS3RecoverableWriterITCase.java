@@ -23,12 +23,15 @@ import org.apache.flink.configuration.CoreOptions;
 import org.apache.flink.core.fs.FileSystem;
 import org.apache.flink.core.fs.Path;
 import org.apache.flink.core.fs.RecoverableWriter;
+import org.apache.flink.core.testutils.AllCallbackWrapper;
+import org.apache.flink.core.testutils.TestContainerExtension;
 import org.apache.flink.fs.s3.common.FlinkS3FileSystem;
+import org.apache.flink.fs.s3.common.SeaweedFsTestContainer;
 import org.apache.flink.fs.s3.common.writer.S3Recoverable;
 import org.apache.flink.runtime.fs.hdfs.AbstractHadoopRecoverableWriterITCase;
-import org.apache.flink.testutils.s3.S3TestCredentials;
 
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.io.IOException;
 import java.util.UUID;
@@ -47,17 +50,20 @@ class HadoopS3RecoverableWriterITCase extends AbstractHadoopRecoverableWriterITC
     private static final long PART_UPLOAD_MIN_SIZE_VALUE = 7L << 20;
     private static final int MAX_CONCURRENT_UPLOADS_VALUE = 2;
 
-    @BeforeAll
-    static void checkCredentialsAndSetup() throws IOException {
-        // check whether credentials exist
-        S3TestCredentials.assumeCredentialsAvailable();
+    @RegisterExtension
+    private static final AllCallbackWrapper<TestContainerExtension<SeaweedFsTestContainer>>
+            SEAWEEDFS_EXTENSION =
+                    new AllCallbackWrapper<>(
+                            new TestContainerExtension<>(SeaweedFsTestContainer::new));
 
-        basePath = new Path(S3TestCredentials.getTestBucketUri() + "tests-" + UUID.randomUUID());
+    @BeforeAll
+    static void setup() throws IOException {
+        SeaweedFsTestContainer store = SEAWEEDFS_EXTENSION.getCustomExtension().getTestContainer();
+        basePath = new Path(store.getS3UriForDefaultBucket() + "/tests-" + UUID.randomUUID());
 
         // initialize configuration with valid credentials
         final Configuration conf = new Configuration();
-        conf.setString("s3.access.key", S3TestCredentials.getS3AccessKey());
-        conf.setString("s3.secret.key", S3TestCredentials.getS3SecretKey());
+        store.setS3ConfigOptions(conf);
 
         conf.set(PART_UPLOAD_MIN_SIZE, PART_UPLOAD_MIN_SIZE_VALUE);
         conf.set(MAX_CONCURRENT_UPLOADS, MAX_CONCURRENT_UPLOADS_VALUE);

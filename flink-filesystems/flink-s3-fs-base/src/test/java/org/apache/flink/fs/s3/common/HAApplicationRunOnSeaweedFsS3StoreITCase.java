@@ -83,11 +83,7 @@ public abstract class HAApplicationRunOnSeaweedFsS3StoreITCase
 
     private static List<S3ObjectSummary> getObjectsFromApplicationResultStore() {
         return getSeaweedFsContainer()
-                .getClient()
-                .listObjects(
-                        getSeaweedFsContainer().getDefaultBucketName(),
-                        createSubPath(CLUSTER_ID, APPLICATION_RESULT_STORE_FOLDER))
-                .getObjectSummaries();
+                .listFilesInDirectory(CLUSTER_ID + "/" + APPLICATION_RESULT_STORE_FOLDER);
     }
 
     private static String createSubPath(String... subfolders) {

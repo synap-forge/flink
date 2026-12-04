@@ -35,9 +35,11 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.junit.Assert.assertThat;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 /** Integration test to check exit behaviour for the {@link ClusterUncaughtExceptionHandler}. */
@@ -59,7 +61,7 @@ public class ClusterUncaughtExceptionHandlerITCase extends TestLogger {
 
         testProcess.startProcess();
         try {
-            testProcess.waitFor();
+            assertTrue("Cluster JVM did not exit", testProcess.waitFor(2, TimeUnit.MINUTES));
             int signedIntegerExitCode =
                     FatalExitExceptionHandler
                             .EXIT_CODE; // for FAIL mode, exit is done using this handler.

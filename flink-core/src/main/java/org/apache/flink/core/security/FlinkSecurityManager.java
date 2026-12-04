@@ -208,8 +208,10 @@ public class FlinkSecurityManager extends SecurityManager {
      * Runtime.getRuntime().halt().
      */
     public static void forceProcessExit(int exitCode) {
-        // Unset ourselves to allow exiting in any case.
-        System.setSecurityManager(null);
+        // Since Java 24 even clearing a nonexistent security manager is unsupported.
+        if (System.getSecurityManager() != null) {
+            System.setSecurityManager(null);
+        }
         if (flinkSecurityManager != null && flinkSecurityManager.haltOnSystemExit) {
             Runtime.getRuntime().halt(exitCode);
         } else {

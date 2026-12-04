@@ -19,24 +19,22 @@
 package org.apache.flink.fs.s3hadoop;
 
 import org.apache.flink.fs.s3.common.writer.S3AccessHelper;
-import org.apache.flink.util.MathUtils;
 
-import com.amazonaws.SdkBaseException;
 import com.amazonaws.services.s3.model.CompleteMultipartUploadResult;
 import com.amazonaws.services.s3.model.ObjectMetadata;
 import com.amazonaws.services.s3.model.PartETag;
-import com.amazonaws.services.s3.model.PutObjectRequest;
 import com.amazonaws.services.s3.model.PutObjectResult;
-import com.amazonaws.services.s3.model.UploadPartRequest;
 import com.amazonaws.services.s3.model.UploadPartResult;
-import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
+import org.apache.hadoop.fs.s3a.S3ADataBlocks.BlockUploadData;
 import org.apache.hadoop.fs.s3a.S3AFileSystem;
-import org.apache.hadoop.fs.s3a.S3AUtils;
-import org.apache.hadoop.fs.s3a.WriteOperationHelper;
-import org.apache.hadoop.fs.s3a.statistics.S3AStatisticsContext;
-import org.apache.hadoop.fs.store.audit.AuditSpan;
-import org.apache.hadoop.fs.store.audit.AuditSpanSource;
+import org.apache.hadoop.fs.s3a.WriteOperations;
+import org.apache.hadoop.fs.s3a.impl.PutObjectOptions;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.services.s3.model.CompletedPart;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.UploadPartRequest;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -44,6 +42,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 import static org.apache.flink.util.Preconditions.checkNotNull;
 
@@ -52,23 +51,16 @@ public class HadoopS3AccessHelper implements S3AccessHelper {
 
     private final S3AFileSystem s3a;
 
-    private final InternalWriteOperationHelper s3accessHelper;
+    private final WriteOperations s3accessHelper;
 
-    public HadoopS3AccessHelper(S3AFileSystem s3a, Configuration conf) {
-        checkNotNull(s3a);
-        this.s3accessHelper =
-                new InternalWriteOperationHelper(
-                        s3a,
-                        checkNotNull(conf),
-                        s3a.createStoreContext().getInstrumentation(),
-                        s3a.getAuditSpanSource(),
-                        s3a.getActiveAuditSpan());
-        this.s3a = s3a;
+    public HadoopS3AccessHelper(S3AFileSystem s3a) {
+        this.s3a = checkNotNull(s3a);
+        this.s3accessHelper = s3a.getWriteOperationHelper();
     }
 
     @Override
     public String startMultiPartUpload(String key) throws IOException {
-        return s3accessHelper.initiateMultiPartUpload(key);
+        return s3accessHelper.initiateMultiPartUpload(key, PutObjectOptions.defaultOptions());
     }
 
     @Override
@@ -76,21 +68,28 @@ public class HadoopS3AccessHelper implements S3AccessHelper {
             String key, String uploadId, int partNumber, File inputFile, long length)
             throws IOException {
         final UploadPartRequest uploadRequest =
-                s3accessHelper.newUploadPartRequest(
-                        key,
-                        uploadId,
-                        partNumber,
-                        MathUtils.checkedDownCast(length),
-                        null,
-                        inputFile,
-                        0L);
-        return s3accessHelper.uploadPart(uploadRequest);
+                s3accessHelper
+                        .newUploadPartRequestBuilder(key, uploadId, partNumber, false, length)
+                        .build();
+        UploadPartResult result = new UploadPartResult();
+        result.setPartNumber(partNumber);
+        result.setETag(
+                s3accessHelper
+                        .uploadPart(uploadRequest, RequestBody.fromFile(inputFile), null)
+                        .eTag());
+        return result;
     }
 
     @Override
     public PutObjectResult putObject(String key, File inputFile) throws IOException {
-        final PutObjectRequest putRequest = s3accessHelper.createPutObjectRequest(key, inputFile);
-        return s3accessHelper.putObject(putRequest);
+        PutObjectOptions options = PutObjectOptions.defaultOptions();
+        PutObjectRequest request =
+                s3accessHelper.createPutObjectRequest(key, inputFile.length(), options);
+        try (BlockUploadData data = new BlockUploadData(inputFile, () -> true)) {
+            PutObjectResult result = new PutObjectResult();
+            result.setETag(s3accessHelper.putObject(request, options, data, null).eTag());
+            return result;
+        }
     }
 
     @Override
@@ -101,8 +100,27 @@ public class HadoopS3AccessHelper implements S3AccessHelper {
             long length,
             AtomicInteger errorCount)
             throws IOException {
-        return s3accessHelper.completeMPUwithRetries(
-                destKey, uploadId, partETags, length, errorCount);
+        List<CompletedPart> parts =
+                partETags.stream()
+                        .map(
+                                part ->
+                                        CompletedPart.builder()
+                                                .partNumber(part.getPartNumber())
+                                                .eTag(part.getETag())
+                                                .build())
+                        .collect(Collectors.toList());
+        CompleteMultipartUploadResult result = new CompleteMultipartUploadResult();
+        result.setETag(
+                s3accessHelper
+                        .completeMPUwithRetries(
+                                destKey,
+                                uploadId,
+                                parts,
+                                length,
+                                errorCount,
+                                PutObjectOptions.defaultOptions())
+                        .eTag());
+        return result;
     }
 
     @Override
@@ -140,26 +158,9 @@ public class HadoopS3AccessHelper implements S3AccessHelper {
 
     @Override
     public ObjectMetadata getObjectMetadata(String key) throws IOException {
-        try {
-            return s3a.getObjectMetadata(new Path('/' + key));
-        } catch (SdkBaseException e) {
-            throw S3AUtils.translateException("getObjectMetadata", key, e);
-        }
-    }
-
-    /**
-     * Internal {@link WriteOperationHelper} that is wrapped so that it only exposes the
-     * functionality we need for the {@link S3AccessHelper}.
-     */
-    private static final class InternalWriteOperationHelper extends WriteOperationHelper {
-
-        InternalWriteOperationHelper(
-                S3AFileSystem owner,
-                Configuration conf,
-                S3AStatisticsContext statisticsContext,
-                AuditSpanSource auditSpanSource,
-                AuditSpan auditSpan) {
-            super(owner, conf, statisticsContext, auditSpanSource, auditSpan);
-        }
+        HeadObjectResponse head = s3a.getObjectMetadata(new Path('/' + key));
+        ObjectMetadata result = new ObjectMetadata();
+        result.setContentLength(head.contentLength());
+        return result;
     }
 }

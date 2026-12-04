@@ -32,6 +32,9 @@ under the License.
 	<packaging>jar</packaging>
 
 	<properties>
+		<!-- S3A and Hadoop UGI must come from the same Java 25-compatible release. -->
+		<s3a.hadoop.version>3.4.3</s3a.hadoop.version>
+		<s3a.aws.sdk.version>2.35.4</s3a.aws.sdk.version>
 		<surefire.module.config> <!--
 			S5CmdOnHadoopS3FileSystemITCase uses ArraysAsListSerializer indirectly
 			-->--add-opens=java.base/java.util=ALL-UNNAMED
@@ -40,13 +43,27 @@ under the License.
 
 	<dependencyManagement>
 		<dependencies>
-			<!-- Override the flink-parent dependencyManagement definition for hadoop-common to ensure
-				${fs.hadoopshaded.version} is used for this file system -->
+			<dependency>
+				<groupId>org.apache.hadoop</groupId>
+				<artifactId>hadoop-aws</artifactId>
+				<version>${s3a.hadoop.version}</version>
+				<exclusions>
+					<exclusion>
+						<groupId>software.amazon.awssdk</groupId>
+						<artifactId>bundle</artifactId>
+					</exclusion>
+				</exclusions>
+			</dependency>
 			<dependency>
 				<groupId>org.apache.hadoop</groupId>
 				<artifactId>hadoop-common</artifactId>
-				<version>${fs.hadoopshaded.version}</version>
+				<version>${s3a.hadoop.version}</version>
 				<exclusions>
+					<!-- The Jersey JSON dependency excluded by the S3 base module moved groups in Hadoop 3.4. -->
+					<exclusion>
+						<groupId>com.github.pjfanning</groupId>
+						<artifactId>jersey-json</artifactId>
+					</exclusion>
 					<exclusion>
 						<groupId>ch.qos.reload4j</groupId>
 						<artifactId>reload4j</artifactId>
@@ -67,6 +84,26 @@ under the License.
 		</dependencies>
 	</dependencyManagement>
 	<dependencies>
+
+		<!-- Only include the AWS SDK v2 services used by S3A, not the all-services bundle. -->
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>s3-transfer-manager</artifactId>
+			<version>${s3a.aws.sdk.version}</version>
+			<optional>${flink.markBundledAsOptional}</optional>
+		</dependency>
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>kms</artifactId>
+			<version>${s3a.aws.sdk.version}</version>
+			<optional>${flink.markBundledAsOptional}</optional>
+		</dependency>
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>sts</artifactId>
+			<version>${s3a.aws.sdk.version}</version>
+			<optional>${flink.markBundledAsOptional}</optional>
+		</dependency>
 
 		<!-- Flink's file system abstraction (compiled against, not bundled) -->
 		<dependency>
@@ -190,6 +227,25 @@ under the License.
 				<artifactId>maven-dependency-plugin</artifactId>
 				<executions>
 					<execution>
+						<id>collect-s3a-accelerator-notices</id>
+						<phase>process-resources</phase>
+						<goals>
+							<goal>unpack-dependencies</goal>
+						</goals>
+						<configuration>
+							<includeGroupIds>software.amazon.s3.analyticsaccelerator</includeGroupIds>
+							<includeArtifactIds>analyticsaccelerator-s3</includeArtifactIds>
+							<includes>LICENSE,NOTICE,THIRD-PARTY-NOTICES</includes>
+							<outputDirectory>${project.build.outputDirectory}/META-INF/licenses/analyticsaccelerator-s3</outputDirectory>
+							<fileMappers>
+								<fileMapper implementation="org.codehaus.plexus.components.io.filemappers.RegExpFileMapper">
+									<pattern>^THIRD-PARTY-NOTICES$</pattern>
+									<replacement>NOTICE-third-party</replacement>
+								</fileMapper>
+							</fileMappers>
+						</configuration>
+					</execution>
+					<execution>
 						<id>copy-javax-jars</id>
 						<phase>process-resources</phase>
 						<goals>
@@ -264,6 +320,15 @@ under the License.
 								</relocation>
 							</relocations>
 							<filters>
+								<!-- Preserve these upstream files together under META-INF/licenses, not at jar root. -->
+								<filter>
+									<artifact>software.amazon.s3.analyticsaccelerator:analyticsaccelerator-s3</artifact>
+									<excludes>
+										<exclude>LICENSE</exclude>
+										<exclude>NOTICE</exclude>
+										<exclude>THIRD-PARTY-NOTICES</exclude>
+									</excludes>
+								</filter>
 								<filter>
 									<artifact>*</artifact>
 									<excludes>

@@ -28,6 +28,7 @@ import com.amazonaws.auth.BasicAWSCredentials;
 import com.amazonaws.client.builder.AwsClientBuilder;
 import com.amazonaws.services.s3.AmazonS3;
 import com.amazonaws.services.s3.AmazonS3Client;
+import com.amazonaws.services.s3.model.S3ObjectSummary;
 import com.github.dockerjava.api.command.InspectContainerResponse;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.LogMessageWaitStrategy;
@@ -37,10 +38,12 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 /** {@code SeaweedFsTestContainer} provides a {@code SeaweedFs} test instance. */
-class SeaweedFsTestContainer extends GenericContainer<SeaweedFsTestContainer> {
+public class SeaweedFsTestContainer extends GenericContainer<SeaweedFsTestContainer> {
 
     private static final int DEFAULT_PORT = 8333;
 
@@ -107,6 +110,14 @@ class SeaweedFsTestContainer extends GenericContainer<SeaweedFsTestContainer> {
 
     private String getHttpEndpoint() {
         return String.format("http://%s:%s", getHost(), getMappedPort(DEFAULT_PORT));
+    }
+
+    List<S3ObjectSummary> listFilesInDirectory(String directory) {
+        String prefix = directory + "/";
+        // S3A may retain an empty object for the directory itself.
+        return getClient().listObjects(defaultBucketName, prefix).getObjectSummaries().stream()
+                .filter(object -> !object.getKey().equals(prefix) || object.getSize() != 0)
+                .collect(Collectors.toList());
     }
 
     /**

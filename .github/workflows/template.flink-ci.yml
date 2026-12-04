@@ -68,6 +68,8 @@ env:
 
   MAVEN_REPO_FOLDER: /root/.m2/repository
   MAVEN_ARGS: -Dmaven.repo.local=/root/.m2/repository
+  # Wrapper bootstrap runs before Maven can read google-mirror-settings.xml.
+  MVNW_REPOURL: https://maven-central-eu.storage-download.googleapis.com/maven2
   # required by tools/azure-pipelines/cache_docker_images.sh
   DOCKER_IMAGES_CACHE_FOLDER: /root/.docker-cache
 
