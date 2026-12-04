@@ -420,16 +420,27 @@ jobs:
           python-version: '3.12'
 
       - name: "Install missing packages"
-        run: sudo apt-get install -y net-tools zip &&
+        run: sudo apt-get install -y net-tools zip bc libapr1 &&
              curl -sSL -o kubectl "https://dl.k8s.io/release/$(curl -sSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl" &&
              sudo install -m 0755 kubectl /usr/local/bin/kubectl
 
-      # netty-tcnative requires OpenSSL v1.0.0
-      - name: "Install OpenSSL"
+      - name: "Prepare OpenSSL for dynamic Netty TLS tests"
+        working-directory: ${{ runner.temp }}
+        env:
+          OPENSSL_VERSION: 3.5.10
+          OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
         run: |
-          sudo apt-get install -y bc libapr1
-          wget -r --no-parent -nd --accept=libssl1.0.0_*ubuntu5.*_amd64.deb http://security.ubuntu.com/ubuntu/pool/main/o/openssl1.0/
-          sudo apt install ./libssl1.0.0_*.deb
+          archive="openssl-${OPENSSL_VERSION}.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/${archive}" -o "$archive"
+          echo "$OPENSSL_SHA256  $archive" | sha256sum --check
+          tar -xzf "$archive"
+          cd "openssl-${OPENSSL_VERSION}"
+          ./Configure shared no-tests
+          make -j"$(nproc)" build_libs
+          test -s libcrypto.so.3
+          test -s libssl.so.3
+          echo "FLINK_E2E_OPENSSL32_LIB=$PWD" >> "$GITHUB_ENV"
 
       - name: "Download build artifacts from compile job"
         uses: actions/download-artifact@v8

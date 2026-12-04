@@ -20,9 +20,6 @@ name: "Build Flink Docker Image (Java 25)"
 
 on:
   workflow_dispatch:
-  push:
-    branches: [release-2.3]
-    tags: ['v*']
 
 jobs:
   image:
