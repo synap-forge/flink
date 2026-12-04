@@ -19,17 +19,22 @@
 name: "Flink CI (beta)"
 
 on:
+  pull_request:
   push:
+    branches:
+      - release-2.3
     paths-ignore:
       - 'docs/**'
       - '**.md'
       - '.gitignore'
       - '.gitattributes'
   workflow_dispatch:
+  release:
+    types: [published]
 
 concurrency:
-    group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-    cancel-in-progress: true
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions: read-all
 
@@ -43,7 +48,41 @@ jobs:
     with:
       environment: 'PROFILE="-Dinclude_hadoop_aws -Djdk25 -Pjava25-target"'
       jdk_version: 25
-    secrets:
-      s3_bucket: ${{ secrets.IT_CASE_S3_BUCKET }}
-      s3_access_key: ${{ secrets.IT_CASE_S3_ACCESS_KEY }}
-      s3_secret_key: ${{ secrets.IT_CASE_S3_SECRET_KEY }}
+      stage-maven-release: ${{ github.ref_type == 'tag' && (github.event_name == 'release' || github.event_name == 'workflow_dispatch') }}
+
+  publish:
+    name: "Publish Flink Maven packages"
+    needs: [pre-compile-checks, ci]
+    if: github.ref_type == 'tag' && (github.event_name == 'release' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    environment: maven-release
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          server-id: github
+      - uses: actions/download-artifact@v8
+        with:
+          name: flink-maven-release
+          path: ${{ runner.temp }}/flink-maven-release
+      - name: "Publish the staged Maven repository without rebuilding"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#release-}"
+          core="org/apache/flink/flink-core/$version/flink-core-$version.jar"
+          staged="$RUNNER_TEMP/flink-maven-release"
+          registry="https://maven.pkg.github.com/${GITHUB_REPOSITORY,,}"
+          test -s "$staged/$core"
+          ./mvnw -B -N org.codehaus.mojo:wagon-maven-plugin:2.0.2:merge-maven-repos \
+            "-Dwagon.source=file://$staged" "-Dwagon.target=$registry" -Dwagon.targetId=github
+          curl --fail --silent --show-error --location --user "$GITHUB_ACTOR:$GITHUB_TOKEN" \
+            "$registry/$core" --output "$RUNNER_TEMP/flink-core-published.jar"
+          cmp "$staged/$core" "$RUNNER_TEMP/flink-core-published.jar"

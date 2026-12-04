@@ -32,6 +32,10 @@ on:
         description: "The Java version to use."
         default: 25
         type: number
+      stage-maven-release:
+        description: "Use the release tag as the reactor version and retain the validated Maven repository."
+        default: false
+        type: boolean
     secrets:
       s3_bucket:
         required: false
@@ -101,6 +105,18 @@ jobs:
         id: workflow-prep-step
         with:
           value: "${{ github.workflow }}-${{ inputs.workflow-caller-id }}"
+
+      - name: "Set Maven version from release tag"
+        if: inputs.stage-maven-release
+        working-directory: ${{ env.CONTAINER_LOCAL_WORKING_DIR }}
+        shell: bash
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^release-([0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9]+([.-][a-z0-9]+)*)?)$ ]]; then
+            echo "::error::Expected a release tag such as release-2.3.0-jdk25.1"
+            exit 1
+          fi
+          ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.8.1:set \
+            "-DnewVersion=${BASH_REMATCH[1]}" -DgenerateBackupPoms=false
 
       - name: "Compile Flink"
         uses: "./.github/actions/run_mvn"
@@ -178,6 +194,15 @@ jobs:
         working-directory: ${{ env.CONTAINER_LOCAL_WORKING_DIR }}
         run: |
           ${{ inputs.environment }} ./tools/ci/compile_ci.sh || exit $?
+
+      - name: "Retain the license-checked Maven packages for release"
+        if: inputs.stage-maven-release
+        uses: actions/upload-artifact@v7
+        with:
+          name: flink-maven-release
+          path: /tmp/flink-validation-deployment/
+          if-no-files-found: error
+          compression-level: 0
 
       - name: "Save Maven package cache"
         if: ${{ !cancelled() && steps.job-init.outputs.maven-cache-hit != 'true' }}
@@ -304,7 +329,8 @@ jobs:
           DOCKER_HOST: unix:///var/run/docker.sock
         timeout-minutes: ${{ fromJSON(env.GHA_JOB_TIMEOUT) }}
         run: |
-          runuser -u flink -- bash -c '${{ inputs.environment }} PROFILE="$PROFILE -Pgithub-actions" ./tools/azure-pipelines/uploading_watchdog.sh \
+          runuser -u flink -- bash -c 'export ${{ inputs.environment }}
+            PROFILE="$PROFILE -Pgithub-actions" ./tools/azure-pipelines/uploading_watchdog.sh \
               ./tools/ci/test_controller.sh ${{ matrix.module }}'
 
       - name: "Post-build Disk Info"
@@ -460,7 +486,8 @@ jobs:
           IT_CASE_S3_SECRET_KEY: ${{ secrets.s3_secret_key }}
         timeout-minutes: ${{ fromJSON(env.GHA_JOB_TIMEOUT) }}
         run: |
-          ${{ inputs.environment }} FLINK_DIR=`pwd`/build-target PROFILE="$PROFILE -Pgithub-actions" ./tools/azure-pipelines/uploading_watchdog.sh \
+          export ${{ inputs.environment }}
+          FLINK_DIR=`pwd`/build-target PROFILE="$PROFILE -Pgithub-actions" ./tools/azure-pipelines/uploading_watchdog.sh \
             flink-end-to-end-tests/run-nightly-tests.sh ${{ matrix.group }}
 
       - name: "Upload Logs"
