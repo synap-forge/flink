@@ -27,8 +27,9 @@ echo "Minimizing artifact files"
 # the packing&upload / download&unpacking process
 # by removing files not required for subsequent stages
 
-# jars are re-built in subsequent stages, so no need to cache them (cannot be avoided)
-find "$FLINK_ARTIFACT_DIR" -maxdepth 8 -type f -name '*.jar' -exec rm -rf {} \;
+# Project jars are rebuilt downstream. Keep the checksum-pinned Maven bootstrap jar.
+find "$FLINK_ARTIFACT_DIR" -maxdepth 8 -type f -name '*.jar' \
+  ! -path "$FLINK_ARTIFACT_DIR/.mvn/wrapper/maven-wrapper.jar" -delete
 
 # .git directory
 # not deleting this can cause build stability issues
