@@ -93,6 +93,7 @@ public class TestSinkV2<InputT> implements Sink<InputT> {
     public static class Builder<InputT, CommT> {
         private SinkWriter<InputT> writer = null;
         private Committer<CommT> committer;
+        private Committer<CommT> postCommitter;
         private boolean withPostCommitTopology = false;
         private SerializableFunction<CommT, CommT> preCommitTopology = null;
         private boolean withWriterState = false;
@@ -125,6 +126,11 @@ public class TestSinkV2<InputT> implements Sink<InputT> {
         public Builder<InputT, CommT> setWithPostCommitTopology(boolean withPostCommitTopology) {
             this.withPostCommitTopology = withPostCommitTopology;
             return this;
+        }
+
+        public Builder<InputT, CommT> setPostCommitter(Committer<CommT> postCommitter) {
+            this.postCommitter = checkNotNull(postCommitter);
+            return setWithPostCommitTopology(true);
         }
 
         public Builder<InputT, CommT> setWithPreCommitTopology(
@@ -170,12 +176,16 @@ public class TestSinkV2<InputT> implements Sink<InputT> {
                         // TwoPhaseCommittingSink with a stateful writer and a committer and post
                         // commit topology
                         return new TestStatefulSinkV2<>(
-                                writer, commSerializerFactory, committer, compatibleStateNames);
+                                writer,
+                                commSerializerFactory,
+                                committer,
+                                postCommitter,
+                                compatibleStateNames);
                     } else {
                         // TwoPhaseCommittingSink with a stateless writer and a committer and post
                         // commit topology
                         return new TestSinkV2WithPostCommitTopology<>(
-                                writer, commSerializerFactory, committer);
+                                writer, commSerializerFactory, committer, postCommitter);
                     }
                 }
             }
@@ -216,17 +226,23 @@ public class TestSinkV2<InputT> implements Sink<InputT> {
     private static class TestSinkV2WithPostCommitTopology<InputT, CommT>
             extends TestSinkV2TwoPhaseCommittingSink<InputT, CommT>
             implements SupportsPostCommitTopology<CommT> {
+        private final Committer<CommT> postCommitter;
+
         public TestSinkV2WithPostCommitTopology(
                 SinkWriter<InputT> writer,
                 SerializableSupplier<SimpleVersionedSerializer<CommT>> commSerializerFactory,
-                Committer<CommT> committer) {
+                Committer<CommT> committer,
+                Committer<CommT> postCommitter) {
             super(writer, commSerializerFactory, committer);
+            this.postCommitter = postCommitter;
         }
 
         @Override
         public void addPostCommitTopology(DataStream<CommittableMessage<CommT>> committables) {
             StandardSinkTopologies.addGlobalCommitter(
-                    committables, this::createCommitter, this::getCommittableSerializer);
+                    committables,
+                    context -> postCommitter == null ? createCommitter(context) : postCommitter,
+                    this::getCommittableSerializer);
         }
     }
 
@@ -277,8 +293,9 @@ public class TestSinkV2<InputT> implements Sink<InputT> {
                 SinkWriter<InputT> writer,
                 SerializableSupplier<SimpleVersionedSerializer<CommT>> commSerializerFactory,
                 Committer<CommT> committer,
+                Committer<CommT> postCommitter,
                 String compatibleState) {
-            super(writer, commSerializerFactory, committer);
+            super(writer, commSerializerFactory, committer, postCommitter);
             this.compatibleState = compatibleState;
         }
 

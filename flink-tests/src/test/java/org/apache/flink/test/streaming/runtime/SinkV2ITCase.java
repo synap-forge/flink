@@ -30,6 +30,7 @@ import org.apache.flink.api.connector.source.util.ratelimit.GatedRateLimiter;
 import org.apache.flink.api.connector.source.util.ratelimit.RateLimiter;
 import org.apache.flink.api.connector.source.util.ratelimit.RateLimiterStrategy;
 import org.apache.flink.api.java.functions.KeySelector;
+import org.apache.flink.api.java.tuple.Tuple2;
 import org.apache.flink.client.program.ClusterClient;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
@@ -70,12 +71,14 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -169,47 +172,25 @@ class SinkV2ITCase extends AbstractTestBase {
         // discard after job termination, which would otherwise race JUnit's @TempDir deletion.
         final File checkpointDir = Files.createTempDirectory("SinkV2ITCase").toFile();
         try {
-            SharedReference<Queue<Committer.CommitRequest<Record<Integer>>>> committed =
-                    SHARED_OBJECTS.add(new ConcurrentLinkedQueue<>());
-            final TrackingCommitter trackingCommitter = new TrackingCommitter(committed);
+            final ReplaySafeCommitter local = new ReplaySafeCommitter();
+            final ReplaySafeCommitter global = new ReplaySafeCommitter();
             final Configuration config =
                     createConfigForScalingTest(checkpointDir, initialParallelism);
 
             // first run
             final JobID jobID =
-                    runStreamingWithScalingTest(
-                            config,
-                            initialParallelism,
-                            trackingCommitter,
-                            true,
-                            miniCluster,
-                            clusterClient);
+                    runStreamingWithScalingTest(config, local, global, true, clusterClient);
 
             // second run
             config.set(StateRecoveryOptions.SAVEPOINT_PATH, getCheckpointPath(miniCluster, jobID));
             config.set(CoreOptions.DEFAULT_PARALLELISM, scaledParallelism);
-            runStreamingWithScalingTest(
-                    config,
-                    initialParallelism,
-                    trackingCommitter,
-                    false,
-                    miniCluster,
-                    clusterClient);
+            runStreamingWithScalingTest(config, local, global, false, clusterClient);
 
-            assertThat(committed.get())
-                    .extracting(Committer.CommitRequest::getCommittable)
-                    .containsExactlyInAnyOrderElementsOf(
-                            duplicate(EXPECTED_COMMITTED_DATA_IN_STREAMING_MODE));
+            local.assertCommittedData();
+            global.assertCommittedData();
         } finally {
             FileUtils.deleteDirectoryQuietly(checkpointDir);
         }
-    }
-
-    private static List<Record<Integer>> duplicate(List<Record<Integer>> values) {
-        return IntStream.range(0, 2)
-                .boxed()
-                .flatMap(i -> values.stream())
-                .collect(Collectors.toList());
     }
 
     @Test
@@ -302,10 +283,9 @@ class SinkV2ITCase extends AbstractTestBase {
 
     private JobID runStreamingWithScalingTest(
             Configuration config,
-            int parallelism,
-            TrackingCommitter trackingCommitter,
+            ReplaySafeCommitter local,
+            ReplaySafeCommitter global,
             boolean shouldMapperFail,
-            MiniCluster miniCluster,
             ClusterClient<?> clusterClient)
             throws Exception {
         final StreamExecutionEnvironment env = buildStreamEnvWithCheckpointDir(config);
@@ -317,13 +297,14 @@ class SinkV2ITCase extends AbstractTestBase {
                         new FailingCheckpointMapper(
                                 SHARED_OBJECTS.add(new AtomicBoolean(!shouldMapperFail))))
                 .sinkTo(
-                        TestSinkV2.<Integer>newBuilder()
-                                .setCommitter(trackingCommitter, RecordSerializer::new)
-                                .setWithPostCommitTopology(true)
+                        TestSinkV2.<Tuple2<String, Integer>>newBuilder()
+                                .setCommitter(local, RecordSerializer::new)
+                                .setPostCommitter(global)
                                 .build());
 
         final JobID jobId = clusterClient.submitJob(env.getStreamGraph().getJobGraph()).get();
-        clusterClient.requestJobResult(jobId).get();
+        assertThat(clusterClient.requestJobResult(jobId).get().isSuccess())
+                .isEqualTo(!shouldMapperFail);
 
         return jobId;
     }
@@ -426,8 +407,33 @@ class SinkV2ITCase extends AbstractTestBase {
         public void close() {}
     }
 
+    private static class ReplaySafeCommitter
+            implements Committer<Record<Tuple2<String, Integer>>>, Serializable {
+        private final SharedReference<Set<Record<Tuple2<String, Integer>>>> committed =
+                SHARED_OBJECTS.add(ConcurrentHashMap.newKeySet());
+
+        @Override
+        public void commit(Collection<CommitRequest<Record<Tuple2<String, Integer>>>> requests) {
+            for (CommitRequest<Record<Tuple2<String, Integer>>> request : requests) {
+                if (!committed.get().add(request.getCommittable())) {
+                    request.signalAlreadyCommitted();
+                }
+            }
+        }
+
+        void assertCommittedData() {
+            assertThat(committed.get())
+                    .extracting(
+                            r -> new Record<>(r.getValue().f1, r.getTimestamp(), r.getWatermark()))
+                    .containsExactlyInAnyOrderElementsOf(EXPECTED_COMMITTED_DATA_IN_STREAMING_MODE);
+        }
+
+        @Override
+        public void close() {}
+    }
+
     private static class FailingCheckpointMapper
-            implements MapFunction<Integer, Integer>, CheckpointListener {
+            implements MapFunction<Integer, Tuple2<String, Integer>>, CheckpointListener {
 
         private final SharedReference<AtomicBoolean> failed;
         private long lastCheckpointId = 0;
@@ -438,13 +444,14 @@ class SinkV2ITCase extends AbstractTestBase {
         }
 
         @Override
-        public Integer map(Integer value) {
+        public Tuple2<String, Integer> map(Integer value) {
             if (lastCheckpointId >= 1 && emittedBetweenCheckpoint > 0 && !failed.get().get()) {
                 failed.get().set(true);
                 throw new RuntimeException("Planned exception.");
             }
             emittedBetweenCheckpoint++;
-            return value;
+            // A replayed commit retains its ID; a second emission of the same value does not.
+            return Tuple2.of(UUID.randomUUID().toString(), value);
         }
 
         @Override
