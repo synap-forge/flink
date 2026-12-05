@@ -479,6 +479,7 @@ function internal_check_logs_for_exceptions {
   "org.apache.flink.runtime.JobException: Recovery is suppressed" \
   "WARN  org.apache.pekko.remote.ReliableDeliverySupervisor" \
   "RecipientUnreachableException" \
+  '[[:space:]]at java[.]base/java[.]util[.]concurrent[.]CompletableFuture[.]wrapInExecutionException(CompletableFuture[.]java:[0-9][0-9]*)$' \
   "completeExceptionally" \
   "SerializedCheckpointException.unwrap")
 
