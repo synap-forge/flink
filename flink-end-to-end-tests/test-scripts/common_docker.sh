@@ -47,6 +47,8 @@ function build_image() (
     if [[ ! -d flink-docker/.git ]]; then
         retry_times_with_exponential_backoff 5 git clone https://github.com/apache/flink-docker.git --branch dev-2.3 --single-branch || return 1
     fi
+    # Keep the dev-2.3 generator and its E2E dependency patch in sync.
+    git -C flink-docker checkout --quiet --detach 372347bdebef99a5632f5304fa7df44a24de3743 || return 1
 
     local java_version=17
     case "${PROFILE}" in
@@ -55,6 +57,8 @@ function build_image() (
     esac
 
     (cd flink-docker && ./add-custom.sh -u "${file_server_address}:9999/flink.tgz" -n "${image_name}" -j "${java_version}") || return 1
+    git -C flink-docker apply --directory="dev/${image_name}-ubuntu" \
+        "${TEST_INFRA_DIR}/container-scripts/ubuntu-image-dependencies.patch" || return 1
 
     start_file_server
     local server_pid=$!
