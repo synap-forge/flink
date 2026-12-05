@@ -234,19 +234,12 @@ abstract class FineGrainedSlotManagerTestBase {
                                     resourceEventListenerBuilder.build(),
                                     blockedTaskManagerChecker));
 
-            testMethod.run();
-
-            CompletableFuture<Void> closeFuture = new CompletableFuture<>();
-            runInMainThread(
-                    () -> {
-                        try {
-                            slotManager.close();
-                        } catch (Exception e) {
-                            closeFuture.completeExceptionally(e);
-                        }
-                        closeFuture.complete(null);
-                    });
-            FutureUtils.assertNoException(closeFuture);
+            try {
+                testMethod.run();
+            } finally {
+                assertFutureCompleteAndReturn(
+                        FutureUtils.runAsync(slotManager::close, mainThreadExecutor));
+            }
         }
     }
 }
