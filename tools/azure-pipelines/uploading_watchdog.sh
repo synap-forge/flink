@@ -19,8 +19,6 @@
 # b) It prints a warning if the test has reached 80% of it's execution time
 # c) N minutes before the end of the execution time, it will start uploading the current output as azure artifacts
 
-COMMAND=$@
-
 HERE="`dirname \"$0\"`"             # relative
 HERE="`( cd \"$HERE\" && pwd )`"    # absolutized and normalized
 if [ -z "$HERE" ] ; then
@@ -69,9 +67,12 @@ REAL_END_SECONDS=$(date -d "${pipeline_start_time} + ${job_timeout} minutes" +"%
 REAL_TIMEOUT_SECONDS=$(($REAL_END_SECONDS - $REAL_START_SECONDS))
 KILL_SECONDS_BEFORE_TIMEOUT=$((2 * 60))
 
-echo "Running command '$COMMAND' with a timeout of $(($REAL_TIMEOUT_SECONDS / 60)) minutes."
-
-MAIN_PID_FILE="/tmp/uploading_watchdog_main.pid"
+command_budget=$((REAL_TIMEOUT_SECONDS - KILL_SECONDS_BEFORE_TIMEOUT))
+if (( command_budget <= 0 )); then
+  echo "[ERROR] No time remains for test execution before artifact upload." >&2
+  exit 124
+fi
+echo "Running command '$*' with a timeout of $((command_budget / 60)) minutes."
 
 function timeout_watchdog() {
   # 95%
@@ -80,34 +81,34 @@ function timeout_watchdog() {
   echo "=== WARNING: This task took already 95% of the available time budget of $((REAL_TIMEOUT_SECONDS / 60)) minutes ==="
   echo "=========================================================================================="
   print_stacktraces | tee "$DEBUG_FILES_OUTPUT_DIR/jps-traces.0"
-
-  # final stack trace and kill processes 1 min before timeout
-  local secondsToKill=$(($REAL_END_SECONDS - $(date +"%s") - $KILL_SECONDS_BEFORE_TIMEOUT))
-  if [[ $secondsToKill -lt 0 ]]; then
-    secondsToKill=0
-  fi
-  sleep ${secondsToKill}
-  print_stacktraces | tee "$DEBUG_FILES_OUTPUT_DIR/jps-traces.1"
-
-  echo "============================="
-  echo "=== WARNING: Killing task ==="
-  echo "============================="
-  pkill -P $(<$MAIN_PID_FILE) # kill descendants
-  kill $(<$MAIN_PID_FILE)     # kill process itself
-
-  exit 42
 }
 
-timeout_watchdog &
+# Stop the diagnostics timer and its sleep even when the test returns nonzero.
+set -m
+(set +m; timeout_watchdog) &
 WATCHDOG_PID=$!
+set +m
+trap 'kill -TERM -- "-$WATCHDOG_PID" 2>/dev/null; wait "$WATCHDOG_PID" 2>/dev/null || :' EXIT
 
-# ts from moreutils prepends the time to each line
-( $COMMAND & PID=$! ; echo $PID >$MAIN_PID_FILE ; wait $PID ) | ts | tee $DEBUG_FILES_OUTPUT_DIR/watchdog
-TEST_EXIT_CODE=${PIPESTATUS[0]}
+# Follow the controller PID, not pipe EOF: a surviving helper may inherit its log FD.
+log="$DEBUG_FILES_OUTPUT_DIR/watchdog"
+: > "$log" || exit 1
+timeout --kill-after=10s "${command_budget}s" "$@" > "$log" 2>&1 &
+controller_pid=$!
+tail --pid="$controller_pid" -n +1 -f "$log" | ts
+log_status=("${PIPESTATUS[@]}")
+wait "$controller_pid"
+TEST_EXIT_CODE=$?
+if (( TEST_EXIT_CODE == 124 )); then
+  echo "[ERROR] Controller exited with timeout status 124 (budget: ${command_budget}s)." >&2
+fi
+if (( TEST_EXIT_CODE == 0 && (log_status[0] != 0 || log_status[1] != 0) )); then
+  echo "[ERROR] Failed to stream the controller log." >&2
+  TEST_EXIT_CODE=1
+fi
 
 if [[ "$TEST_EXIT_CODE" == 0 ]]; then
   echo "[INFO] Test execution finished with exit code 0. Artifacts related to the watchdog process will be cleaned up."
-  kill $WATCHDOG_PID
   rm $DEBUG_FILES_OUTPUT_DIR/watchdog
   rm -f $DEBUG_FILES_OUTPUT_DIR/jps-traces.*
 

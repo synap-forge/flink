@@ -377,7 +377,8 @@ jobs:
     timeout-minutes: 310
     env:
       # timeout in minutes - this environment variable is required by uploading_watchdog.sh
-      GHA_JOB_TIMEOUT: 310
+      # Leave the final ten minutes of the job for uploading diagnostics.
+      GHA_JOB_TIMEOUT: 300
 
       # required and forwarded as the cache-dir system property to DownloadCacheFactory
       # implementations in flink-end-to-end-tests/flink-end-to-end-tests-common

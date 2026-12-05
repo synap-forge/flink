@@ -959,42 +959,32 @@ function extract_job_id_from_job_submission_return() {
     echo "$JOB_ID"
 }
 
-kill_test_watchdog() {
-    local watchdog_pid=$(cat $TEST_DATA_DIR/job_watchdog.pid)
-    if kill -0 $watchdog_pid > /dev/null 2>&1; then
-        echo "Stopping job timeout watchdog (with pid=$watchdog_pid)"
-        kill $watchdog_pid
-    else
-        echo "No watchdog process with pid=$watchdog_pid present, anymore. No action required to clean the watchdog process up."
-    fi
-}
-
-#
-# NOTE: This function requires at least Bash version >= 4 due to the usage of $BASHPID. Mac OS in 2020 still ships 3.x
-#
-internal_run_with_timeout() {
+internal_run_with_timeout() (
   local timeout_in_seconds="$1"
   local on_failure="$2"
   local command_label="$3"
-  local command="${@:4}"
-
-  on_exit kill_test_watchdog
-
+  shift 3
+  # A timed read can be woken on completion without leaving a sleep holding CI stdout.
+  local timer_dir
+  timer_dir=$(mktemp -d) || return 1
+  mkfifo "$timer_dir/done" && exec 3<>"$timer_dir/done" || return 1
+  rm "$timer_dir/done" && rmdir "$timer_dir" || return 1
+  # Give this invocation a process group so a timeout also stops a function's children.
+  set -m
+  (set +m; "$@") <&0 3>&- &
+  local command_pid=$!
+  set +m
   (
-      command_pid=$BASHPID
-      (
-      # Kill the sleep on teardown so it doesn't keep the CI stdout pipe open until timeout.
-      trap 'kill $sleep_pid 2>/dev/null; exit 0' TERM
-      sleep "${timeout_in_seconds}" & sleep_pid=$! # set a timeout for this command
-      wait $sleep_pid
-      echo "${command_label:-"The command '${command}'"} (pid: $command_pid) did not finish after $timeout_in_seconds seconds."
-      eval "${on_failure}"
-      kill "$command_pid") & watchdog_pid=$!
-      echo $watchdog_pid > $TEST_DATA_DIR/job_watchdog.pid
-      # invoke
-      $command
-  )
-}
+      if read -r -t "$timeout_in_seconds" <&3; then exit 0; fi
+      echo "${command_label:-"The command '$*'"} (pid: $command_pid) did not finish after $timeout_in_seconds seconds."
+      if [[ -n "$on_failure" ]]; then "$on_failure"; fi
+      kill -TERM -- "-$command_pid" 2>/dev/null
+      if ! read -r -t 10 <&3; then kill -KILL -- "-$command_pid" 2>/dev/null; fi
+  ) &
+  local watchdog_pid=$!
+  trap 'echo done >&3; wait "$watchdog_pid" || :' EXIT
+  wait "$command_pid"
+)
 
 run_on_test_failure() {
   echo "Printing Flink logs and killing it:"
@@ -1002,9 +992,9 @@ run_on_test_failure() {
 }
 
 run_test_with_timeout() {
-  internal_run_with_timeout $1 run_on_test_failure "Test" ${@:2}
+  internal_run_with_timeout "$1" run_on_test_failure "Test" "${@:2}"
 }
 
 run_with_timeout() {
-  internal_run_with_timeout $1 "" "" ${@:2}
+  internal_run_with_timeout "$1" "" "" "${@:2}"
 }

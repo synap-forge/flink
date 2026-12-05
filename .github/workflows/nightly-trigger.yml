@@ -49,7 +49,7 @@ jobs:
           branch: ${{ matrix.branch }}
 
       - name: Trigger Workflow
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const branch = '${{ matrix.branch }}';

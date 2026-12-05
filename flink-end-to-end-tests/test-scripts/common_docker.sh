@@ -32,22 +32,21 @@ function containers_health_check() {
   done
 }
 
-function build_image() {
+function build_image() (
     local image_name=${1:-flink-job}
     local default_file_server_address="localhost"
     [[ "${OS_TYPE}" != "linux" ]] && default_file_server_address="host.docker.internal"
     local file_server_address=${2:-${default_file_server_address}}
 
     echo "Starting fileserver for Flink distribution"
-    pushd ${FLINK_DIR}/..
-    tar -czf "${TEST_DATA_DIR}/flink.tgz" flink-*
-    popd
-    pushd ${TEST_DATA_DIR}
-    start_file_server
-    local server_pid=$!
+    cd "${FLINK_DIR}/.." || return 1
+    tar -czf "${TEST_DATA_DIR}/flink.tgz" flink-* || return 1
+    cd "${TEST_DATA_DIR}" || return 1
 
     echo "Preparing Dockerfiles"
-    retry_times_with_exponential_backoff 5 git clone https://github.com/apache/flink-docker.git --branch dev-2.3 --single-branch
+    if [[ ! -d flink-docker/.git ]]; then
+        retry_times_with_exponential_backoff 5 git clone https://github.com/apache/flink-docker.git --branch dev-2.3 --single-branch || return 1
+    fi
 
     local java_version=17
     case "${PROFILE}" in
@@ -55,15 +54,16 @@ function build_image() {
         *jdk21*) java_version=21 ;;
     esac
 
-    cd flink-docker
-    ./add-custom.sh -u ${file_server_address}:9999/flink.tgz -n ${image_name} -j ${java_version}
+    (cd flink-docker && ./add-custom.sh -u "${file_server_address}:9999/flink.tgz" -n "${image_name}" -j "${java_version}") || return 1
+
+    start_file_server
+    local server_pid=$!
+    trap 'kill "$server_pid" 2>/dev/null; wait "$server_pid" 2>/dev/null || :' EXIT
+    cd flink-docker || return 1
 
     echo "Building images"
     run_with_timeout 600 docker build --no-cache --network="host" -t ${image_name} dev/${image_name}-ubuntu
-    local build_image_result=$?
-    popd
-    return $build_image_result
-}
+)
 
 function start_file_server() {
     command -v python3 >/dev/null 2>&1
