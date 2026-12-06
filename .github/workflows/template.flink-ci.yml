@@ -117,8 +117,25 @@ jobs:
             echo "::error::Expected a release tag such as release-2.3.0-jdk25.1"
             exit 1
           fi
+          release_version="${BASH_REMATCH[1]}"
+          # versions:set updates POMs only. Stamp the matching OpenAPI metadata
+          # in the release workspace while preserving all API content for the docs tests.
+          python3 - "$release_version" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          old = ET.parse("pom.xml").getroot().findtext("{http://maven.apache.org/POM/4.0.0}version")
+          for spec in sorted(Path("docs/static/generated").glob("rest_v*_*.yml")):
+              api = spec.name.split("_")[1]
+              header = f"\n  version: {api}/{old}\n"
+              content = spec.read_text()
+              if content.count(header) != 1:
+                  sys.exit(f"{spec}: expected exactly one {api}/{old} version header")
+              spec.write_text(content.replace(header, f"\n  version: {api}/{sys.argv[1]}\n"))
+          PY
           ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.8.1:set \
-            "-DnewVersion=${BASH_REMATCH[1]}" -DgenerateBackupPoms=false
+            "-DnewVersion=$release_version" -DgenerateBackupPoms=false
 
       - name: "Compile Flink"
         uses: "./.github/actions/run_mvn"
