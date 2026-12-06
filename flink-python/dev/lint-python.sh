@@ -439,7 +439,7 @@ function create_dir() {
 }
 
 # Set created py-env in $PATH for tox's creating virtual env
-function activate () {
+function prepend_python_envs_to_path() {
     if [ ! -d $CURRENT_DIR/.uv/envs ]; then
         echo "For some unknown reasons, missing the directory $CURRENT_DIR/.uv/envs,\
         you should exec the script with the option: -f"
@@ -455,17 +455,6 @@ function activate () {
         echo "For some unknown reasons, the py package is not complete,\
         you should exec the script with the option: -f"
         exit 1
-    fi
-}
-
-# Reset the $PATH
-function deactivate() {
-    # reset old environment variables
-    # ! [ -z ${VAR+_} ] returns true if VAR is declared at all
-    if ! [ -z "${_OLD_PATH+_}" ] ; then
-        PATH="$_OLD_PATH"
-        export PATH
-        unset _OLD_PATH
     fi
 }
 
@@ -562,7 +551,8 @@ function tox_check() {
     LATEST_PYTHON="py312"
     print_function "STAGE" "tox checks"
     # Set created py-env in $PATH for tox's creating virtual env
-    activate
+    local PATH="$PATH"
+    prepend_python_envs_to_path
     # Ensure the permission of the scripts set correctly
     chmod +x $FLINK_PYTHON_DIR/../build-target/bin/*
     chmod +x $FLINK_PYTHON_DIR/dev/*
@@ -589,9 +579,6 @@ function tox_check() {
     else
         print_function "STAGE" "tox checks... [SUCCESS]"
     fi
-    # Reset the $PATH
-    deactivate
-
     # If check failed, stop the running script.
     if [ $TOX_RESULT -eq '0' ]; then
         exit 1
@@ -705,8 +692,6 @@ SPHINX_PATH=$ENV_HOME/bin/sphinx-build
 
 # mypy path
 MYPY_PATH=$ENV_HOME/bin/mypy
-
-_OLD_PATH="$PATH"
 
 SUPPORT_OS=("Darwin" "Linux")
 
