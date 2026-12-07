@@ -1,0 +1,127 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements. See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License. You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Flink distribution backfill
+on: workflow_call
+
+env:
+  VERSION: 2.3.0-jdk25.2
+  # Tested by run 47665216911; never resolve the build source from the dispatch branch.
+  SOURCE_SHA: 2be18389a251d6b6f09cd531bd4c0010d614a038
+  ARTIFACT: flink-binary-distribution
+  MVNW_REPOURL: https://maven-central-eu.storage-download.googleapis.com/maven2
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.stage.outputs.sha256 }}
+    steps:
+      - name: Require the release workflow branch
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/release-2.3-jdk25 ]]; then
+            echo "::error::Select the release-2.3-jdk25 branch; the source tag is pinned separately."
+            exit 1
+          fi
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/release-2.3.0-jdk25.2
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Build the tagged distribution
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          ./mvnw -version
+          ./mvnw -B -ntp -s tools/ci/google-mirror-settings.xml org.codehaus.mojo:versions-maven-plugin:2.8.1:set \
+            "-DnewVersion=$VERSION" -DgenerateBackupPoms=false
+          ./mvnw -B -ntp -s tools/ci/google-mirror-settings.xml -T1C -pl flink-dist -am clean install \
+            -DskipTests -Dfast -Djdk25 -Dinclude_hadoop_aws -Pjava25-target,hadoop3-tests
+      - name: Archive and smoke-test the extracted runtime
+        id: stage
+        run: |
+          dist="flink-dist/target/flink-$VERSION-bin"
+          archive="$ARTIFACT-$VERSION.tgz"
+          mkdir "$RUNNER_TEMP/stage" "$RUNNER_TEMP/smoke"
+          tar -czf "$RUNNER_TEMP/stage/$archive" -C "$dist" "flink-$VERSION"
+          cd "$RUNNER_TEMP/stage"
+          sha256sum "$archive" > "$archive.sha256"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/smoke"
+          runtime="$RUNNER_TEMP/smoke/flink-$VERSION"
+          test -s "$runtime/conf/config.yaml"
+          test -s "$runtime/lib/flink-dist-$VERSION.jar"
+          test -d "$runtime/plugins"
+          "$runtime/bin/flink" --version | grep -F "Version: $VERSION,"
+          echo "sha256=$(cut -d' ' -f1 "$archive.sha256")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flink-runtime-release
+          path: ${{ runner.temp }}/stage/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: maven-release
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          server-id: github
+      - uses: actions/download-artifact@v8
+        with:
+          name: flink-runtime-release
+          path: ${{ runner.temp }}/stage
+      - name: Publish only the new coordinate and verify registry bytes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPECTED: ${{ needs.build.outputs.sha256 }}
+        run: |
+          cd "$RUNNER_TEMP/stage"
+          base="$ARTIFACT-$VERSION"
+          archive="$base.tgz"
+          registry="https://maven.pkg.github.com/${GITHUB_REPOSITORY,,}"
+          url="$registry/org/apache/flink/$ARTIFACT/$VERSION"
+          auth=(--user "$GITHUB_ACTOR:$GITHUB_TOKEN")
+          echo "$EXPECTED  $archive" | sha256sum -c -
+          sha256sum -c "$archive.sha256"
+          for file in "$base.pom" "$archive" "$base-sha256.txt"; do
+            code=$(curl -sSL -I "${auth[@]}" -o /dev/null -w '%{http_code}' "$url/$file")
+            if [[ "$code" != 404 ]]; then
+              echo "::error::Expected unused coordinate; $file returned HTTP $code"
+              exit 1
+            fi
+          done
+          mvn -B -ntp org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file \
+            -DgroupId=org.apache.flink "-DartifactId=$ARTIFACT" "-Dversion=$VERSION" \
+            "-Dfile=$archive" -Dpackaging=tgz "-Dfiles=$archive.sha256" \
+            -Dclassifiers=sha256 -Dtypes=txt -DrepositoryId=github "-Durl=$registry"
+          mkdir readback
+          cd readback
+          curl -fsSL --retry 3 "${auth[@]}" "$url/$base-sha256.txt" -o "$archive.sha256"
+          cmp "../$archive.sha256" "$archive.sha256"
+          curl -fsSL --retry 3 "${auth[@]}" "$url/$archive" -o "$archive"
+          sha256sum -c "$archive.sha256"
+          printf 'Version: `%s`\n\nSource: `%s`\n\nArchive: %s\n\nChecksum: %s\n\nSHA-256: `%s`\n' \
+            "$VERSION" "$SOURCE_SHA" "$url/$archive" "$url/$base-sha256.txt" "$EXPECTED" >> "$GITHUB_STEP_SUMMARY"

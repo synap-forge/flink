@@ -29,20 +29,34 @@ on:
       - '.gitignore'
       - '.gitattributes'
   workflow_dispatch:
+    inputs:
+      distribution-only:
+        description: "Backfill the 2.3.0-jdk25.2 runtime only (run on release-2.3-jdk25)"
+        type: boolean
+        default: false
   release:
     types: [published]
 
 concurrency:
-    group: ${{ github.workflow }}-${{ github.ref }}
-    cancel-in-progress: ${{ github.ref_type != 'tag' }}
+    group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.distribution-only && 'distribution' || 'ci' }}
+    cancel-in-progress: ${{ github.ref_type != 'tag' && !inputs.distribution-only }}
 
 permissions: read-all
 
 jobs:
+  distribution:
+    if: github.event_name == 'workflow_dispatch' && inputs.distribution-only
+    uses: ./.github/workflows/template.distribution-release.yml
+    permissions:
+      contents: read
+      packages: write
+
   pre-compile-checks:
+    if: ${{ !inputs.distribution-only }}
     name: "Pre-compile Checks"
     uses: ./.github/workflows/template.pre-compile-checks.yml
   ci:
+    if: ${{ !inputs.distribution-only }}
     name: "Default (Java 25)"
     uses: ./.github/workflows/template.flink-ci.yml
     with:
