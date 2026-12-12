@@ -1,0 +1,68 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements. See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License. You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Verify release and notify Flink Docker
+on:
+  workflow_dispatch:
+    inputs:
+      flink_version:
+        description: Already-published immutable Flink version
+        required: true
+        default: 2.3.0-jdk25.2
+        type: string
+      flink_sha:
+        description: Full source commit of the release tag
+        required: true
+        default: 2be18389a251d6b6f09cd531bd4c0010d614a038
+        type: string
+      sha256:
+        description: Expected SHA-256 of the published runtime
+        required: true
+        default: 6cf421ea2ca48a30571c2b35ec052ee8488979bbf5f6a4f807a1a4c01ba28eab
+        type: string
+  workflow_call:
+    inputs:
+      flink_version:
+        required: true
+        type: string
+      flink_sha:
+        required: true
+        type: string
+      sha256:
+        required: true
+        type: string
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: docker-release-${{ inputs.flink_version }}
+  cancel-in-progress: false
+jobs:
+  dispatch:
+    if: github.repository == 'synap-forge/flink'
+    runs-on: ubuntu-24.04
+    environment: maven-release
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify published runtime and send flink-released
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FLINK_DOCKER_DISPATCH_TOKEN: ${{ secrets.FLINK_DOCKER_DISPATCH_TOKEN }}
+          VERSION: ${{ inputs.flink_version }}
+          SOURCE_SHA: ${{ inputs.flink_sha }}
+          EXPECTED: ${{ inputs.sha256 }}
+        run: tools/ci/dispatch-docker-release.sh "$VERSION" "$SOURCE_SHA" "$EXPECTED"

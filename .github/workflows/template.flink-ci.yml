@@ -214,6 +214,26 @@ jobs:
         run: |
           ${{ inputs.environment }} ./tools/ci/compile_ci.sh || exit $?
 
+      - name: "Stage the runtime from the license-checked release build"
+        if: inputs.stage-maven-release
+        working-directory: ${{ env.CONTAINER_LOCAL_WORKING_DIR }}
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#release-}"
+          [[ "$version" =~ ^2\.3\.[0-9]+-jdk25\.[0-9]+$ ]]
+          base="flink-binary-distribution-$version"
+          dist="flink-dist/target/flink-$version-bin"
+          test -s "$dist/flink-$version/lib/flink-dist-$version.jar"
+          archive="$RUNNER_TEMP/$base.tgz"
+          tar -czf "$archive" -C "$dist" "flink-$version"
+          digest=$(sha256sum "$archive" | cut -d' ' -f1)
+          printf '%s  %s.tgz\n' "$digest" "$base" > "$archive.sha256"
+          ./mvnw -B -ntp -s tools/ci/google-mirror-settings.xml org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file \
+            -DgroupId=org.apache.flink -DartifactId=flink-binary-distribution "-Dversion=$version" \
+            "-Dfile=$archive" -Dpackaging=tgz "-Dfiles=$archive.sha256" \
+            -Dclassifiers=sha256 -Dtypes=txt -DrepositoryId=validation_repository \
+            -Durl=file:///tmp/flink-validation-deployment
+
       - name: "Retain the license-checked Maven packages for release"
         if: inputs.stage-maven-release
         uses: actions/upload-artifact@v7
@@ -518,7 +538,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(env.GHA_JOB_TIMEOUT) }}
         run: |
           export ${{ inputs.environment }}
-          FLINK_DIR=`pwd`/build-target PROFILE="$PROFILE -Pgithub-actions" ./tools/azure-pipelines/uploading_watchdog.sh \
+          FLINK_DIR="$(pwd)/build-target" PROFILE="$PROFILE -Pgithub-actions" ./tools/azure-pipelines/uploading_watchdog.sh \
             flink-end-to-end-tests/run-nightly-tests.sh ${{ matrix.group }}
 
       - name: "Upload Logs"

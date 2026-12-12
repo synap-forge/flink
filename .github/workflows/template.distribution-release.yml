@@ -14,7 +14,15 @@
 # limitations under the License.
 
 name: Flink distribution backfill
-on: workflow_call
+on:
+  workflow_call:
+    outputs:
+      flink_version:
+        value: ${{ jobs.publish.outputs.flink_version }}
+      flink_sha:
+        value: ${{ jobs.publish.outputs.flink_sha }}
+      sha256:
+        value: ${{ jobs.publish.outputs.sha256 }}
 
 env:
   VERSION: 2.3.0-jdk25.2
@@ -80,6 +88,10 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     environment: maven-release
+    outputs:
+      flink_version: ${{ steps.publish.outputs.flink_version }}
+      flink_sha: ${{ steps.publish.outputs.flink_sha }}
+      sha256: ${{ steps.publish.outputs.sha256 }}
     permissions:
       contents: read
       packages: write
@@ -94,6 +106,7 @@ jobs:
           name: flink-runtime-release
           path: ${{ runner.temp }}/stage
       - name: Publish only the new coordinate and verify registry bytes
+        id: publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EXPECTED: ${{ needs.build.outputs.sha256 }}
@@ -123,5 +136,7 @@ jobs:
           cmp "../$archive.sha256" "$archive.sha256"
           curl -fsSL --retry 3 "${auth[@]}" "$url/$archive" -o "$archive"
           sha256sum -c "$archive.sha256"
-          printf 'Version: `%s`\n\nSource: `%s`\n\nArchive: %s\n\nChecksum: %s\n\nSHA-256: `%s`\n' \
+          printf 'Version: %s\n\nSource: %s\n\nArchive: %s\n\nChecksum: %s\n\nSHA-256: %s\n' \
             "$VERSION" "$SOURCE_SHA" "$url/$archive" "$url/$base-sha256.txt" "$EXPECTED" >> "$GITHUB_STEP_SUMMARY"
+          printf 'flink_version=%s\nflink_sha=%s\nsha256=%s\n' \
+            "$VERSION" "$SOURCE_SHA" "$EXPECTED" >> "$GITHUB_OUTPUT"

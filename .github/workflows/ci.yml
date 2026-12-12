@@ -34,17 +34,38 @@ on:
         description: "Backfill the 2.3.0-jdk25.2 runtime only (run on release-2.3-jdk25)"
         type: boolean
         default: false
+      notify-docker-only:
+        description: "Verify the published 2.3.0-jdk25.2 runtime and notify Docker; no build or publication"
+        type: boolean
+        default: false
   release:
     types: [published]
 
 concurrency:
-    group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.distribution-only && 'distribution' || 'ci' }}
-    cancel-in-progress: ${{ github.ref_type != 'tag' && !inputs.distribution-only }}
+    group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.notify-docker-only && 'notify-docker' || inputs.distribution-only && 'distribution' || 'ci' }}
+    cancel-in-progress: ${{ github.ref_type != 'tag' && !inputs.distribution-only && !inputs.notify-docker-only }}
 
 permissions: read-all
 
 jobs:
+  release-handoff-tests:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test verified Docker dispatch without network access
+        run: python3 tools/ci/test_dispatch_docker_release.py
+      - name: Reject conflicting manual modes
+        if: inputs.distribution-only && inputs.notify-docker-only
+        run: |
+          echo "::error::Select only one of distribution-only and notify-docker-only."
+          exit 1
+
   distribution:
+    needs: release-handoff-tests
     if: github.event_name == 'workflow_dispatch' && inputs.distribution-only
     uses: ./.github/workflows/template.distribution-release.yml
     permissions:
@@ -52,11 +73,11 @@ jobs:
       packages: write
 
   pre-compile-checks:
-    if: ${{ !inputs.distribution-only }}
+    if: ${{ !inputs.distribution-only && !inputs.notify-docker-only }}
     name: "Pre-compile Checks"
     uses: ./.github/workflows/template.pre-compile-checks.yml
   ci:
-    if: ${{ !inputs.distribution-only }}
+    if: ${{ !inputs.distribution-only && !inputs.notify-docker-only }}
     name: "Default (Java 25)"
     uses: ./.github/workflows/template.flink-ci.yml
     with:
@@ -66,10 +87,14 @@ jobs:
 
   publish:
     name: "Publish Flink Maven packages"
-    needs: [pre-compile-checks, ci]
+    needs: [pre-compile-checks, ci, release-handoff-tests]
     if: github.ref_type == 'tag' && (github.event_name == 'release' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     environment: maven-release
+    outputs:
+      flink_version: ${{ steps.publish.outputs.flink_version }}
+      flink_sha: ${{ steps.publish.outputs.flink_sha }}
+      sha256: ${{ steps.publish.outputs.sha256 }}
     permissions:
       contents: read
       packages: write
@@ -87,6 +112,7 @@ jobs:
           name: flink-maven-release
           path: ${{ runner.temp }}/flink-maven-release
       - name: "Publish the staged Maven repository without rebuilding"
+        id: publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -95,8 +121,52 @@ jobs:
           staged="$RUNNER_TEMP/flink-maven-release"
           registry="https://maven.pkg.github.com/${GITHUB_REPOSITORY,,}"
           test -s "$staged/$core"
+          base="flink-binary-distribution-$version"
+          runtime="org/apache/flink/flink-binary-distribution/$version"
+          test -s "$staged/$runtime/$base.tgz"
+          test -s "$staged/$runtime/$base-sha256.txt"
           ./mvnw -B -N org.codehaus.mojo:wagon-maven-plugin:2.0.2:merge-maven-repos \
             "-Dwagon.source=file://$staged" "-Dwagon.target=$registry" -Dwagon.targetId=github
           curl --fail --silent --show-error --location --user "$GITHUB_ACTOR:$GITHUB_TOKEN" \
             "$registry/$core" --output "$RUNNER_TEMP/flink-core-published.jar"
           cmp "$staged/$core" "$RUNNER_TEMP/flink-core-published.jar"
+          curl --fail --silent --show-error --location --retry 3 --user "$GITHUB_ACTOR:$GITHUB_TOKEN" \
+            "$registry/$runtime/$base.tgz" --output "$RUNNER_TEMP/$base.tgz"
+          cmp "$staged/$runtime/$base.tgz" "$RUNNER_TEMP/$base.tgz"
+          digest=$(sha256sum "$RUNNER_TEMP/$base.tgz" | cut -d' ' -f1)
+          printf 'flink_version=%s\nflink_sha=%s\nsha256=%s\n' \
+            "$version" "$(git rev-parse HEAD)" "$digest" >> "$GITHUB_OUTPUT"
+
+  notify-docker:
+    needs: publish
+    uses: ./.github/workflows/notify-docker.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      flink_version: ${{ needs.publish.outputs.flink_version }}
+      flink_sha: ${{ needs.publish.outputs.flink_sha }}
+      sha256: ${{ needs.publish.outputs.sha256 }}
+
+  notify-docker-backfill:
+    needs: distribution
+    uses: ./.github/workflows/notify-docker.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      flink_version: ${{ needs.distribution.outputs.flink_version }}
+      flink_sha: ${{ needs.distribution.outputs.flink_sha }}
+      sha256: ${{ needs.distribution.outputs.sha256 }}
+
+  notify-docker-existing-release:
+    needs: release-handoff-tests
+    if: github.event_name == 'workflow_dispatch' && inputs.notify-docker-only && !inputs.distribution-only
+    uses: ./.github/workflows/notify-docker.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      flink_version: 2.3.0-jdk25.2
+      flink_sha: 2be18389a251d6b6f09cd531bd4c0010d614a038
+      sha256: 6cf421ea2ca48a30571c2b35ec052ee8488979bbf5f6a4f807a1a4c01ba28eab
