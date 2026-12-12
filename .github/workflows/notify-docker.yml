@@ -33,6 +33,10 @@ on:
         default: 6cf421ea2ca48a30571c2b35ec052ee8488979bbf5f6a4f807a1a4c01ba28eab
         type: string
   workflow_call:
+    secrets:
+      FLINK_DOCKER_DISPATCH_TOKEN:
+        description: Scoped token for the Flink Docker repository dispatch
+        required: true
     inputs:
       flink_version:
         required: true

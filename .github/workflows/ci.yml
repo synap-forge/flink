@@ -140,6 +140,8 @@ jobs:
   notify-docker:
     needs: publish
     uses: ./.github/workflows/notify-docker.yml
+    secrets:
+      FLINK_DOCKER_DISPATCH_TOKEN: ${{ secrets.FLINK_DOCKER_DISPATCH_TOKEN }}
     permissions:
       contents: read
       packages: read
@@ -151,6 +153,8 @@ jobs:
   notify-docker-backfill:
     needs: distribution
     uses: ./.github/workflows/notify-docker.yml
+    secrets:
+      FLINK_DOCKER_DISPATCH_TOKEN: ${{ secrets.FLINK_DOCKER_DISPATCH_TOKEN }}
     permissions:
       contents: read
       packages: read
@@ -163,6 +167,8 @@ jobs:
     needs: release-handoff-tests
     if: github.event_name == 'workflow_dispatch' && inputs.notify-docker-only && !inputs.distribution-only
     uses: ./.github/workflows/notify-docker.yml
+    secrets:
+      FLINK_DOCKER_DISPATCH_TOKEN: ${{ secrets.FLINK_DOCKER_DISPATCH_TOKEN }}
     permissions:
       contents: read
       packages: read
